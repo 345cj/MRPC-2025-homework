@@ -7,51 +7,40 @@
 #include <ros/ros.h>
 namespace odeint = boost::numeric::odeint;
 
-
-/*在这里本文仿真了一个四旋翼的模型，具体的模型参数已经在代码中呈现并进行备注，
-你无需也不能进行修改四旋翼的模型参数，你所要做的就是阅读相关代码，并结合已学习的知识，补充四旋翼的dynamic代码。*/
-
-/*state表示的是四旋翼的状态的一个矩阵，x表示四旋翼的位置，v表示速度，R表示姿态，omega表示角速度，motor_rpm表示电机转速，四旋翼的状态由以上几个参数进行表示*/
-
 namespace QuadrotorSimulator
 {
 
-Quadrotor::Quadrotor(void)    //模型的初始化
+Quadrotor::Quadrotor(void)
 {
   alpha0     = 48; // degree    //螺旋桨的初始攻角 
   g_         = 9.81;            //重力加速度                      
-  mass_      = 0.98; // 0.5;    //四旋翼飞行器的质量
-  double Ixx = 2.64e-3, Iyy = 2.64e-3, Izz = 4.96e-3;    //惯性矩相关参数，分别表示绕x、y、z轴的惯性矩
+  mass_      = 0.98; // 四旋翼飞行器的质量
+  double Ixx = 2.64e-3, Iyy = 2.64e-3, Izz = 4.96e-3;    //惯性矩参数
   prop_radius_ = 0.062;          //螺旋桨半径
   J_           = Eigen::Vector3d(Ixx, Iyy, Izz).asDiagonal();   // 惯性矩阵
 
   kf_ = 8.98132e-9;                            //螺旋桨推力系数
-  // km_ = 2.5e-9; // from Nate
-  // km = (Cq/Ct)*Dia*kf
-  // Cq/Ct for 8 inch props from UIUC prop db ~ 0.07
-  km_ = 0.07 * (3 * prop_radius_) * kf_;            //螺旋桨力矩系数，用于计算螺旋桨产生的力矩
+  km_ = 0.07 * (3 * prop_radius_) * kf_;       //螺旋桨力矩系数
 
-  arm_length_          = 0.26;             // 螺旋桨臂长
-  motor_time_constant_ = 1.0 / 30;         // 电机时间常数
-  min_rpm_             = 1200;             // 电机最小转速
-  max_rpm_             = 35000;            // 电机最大转速
+  arm_length_          = 0.26;             
+  motor_time_constant_ = 1.0 / 30;         
+  min_rpm_             = 1200;             
+  max_rpm_             = 35000;            
 
-  state_.x = Eigen::Vector3d::Zero();        //初始化
-  // state_.x << 40.0, -60.0, 10.0;
+  state_.x = Eigen::Vector3d::Zero();        
   state_.v         = Eigen::Vector3d::Zero();
   state_.R         = Eigen::Matrix3d::Identity();
   state_.omega     = Eigen::Vector3d::Zero();
   state_.motor_rpm = Eigen::Array4d::Zero();
 
   external_force_.setZero();
+  external_moment_.setZero();
 
   updateInternalState();
-
   input_ = Eigen::Array4d::Zero();
 }
 
-
-void Quadrotor::updateInternalState(void)    //在内部进行状态存储和传递的变量
+void Quadrotor::updateInternalState(void)
 {
   for (int i = 0; i < 3; i++)
   {
@@ -71,17 +60,11 @@ void Quadrotor::updateInternalState(void)    //在内部进行状态存储和传
 
 void Quadrotor::step(double dt) 
 {
-  /*step函数主要用于更新四旋翼飞行器的状态。它基于数值积分方法，根据当前状态和物理模型，
-  在给定的时间步长dt内计算并更新飞行器的状态。这使得四旋翼飞行器的模拟能够随着时间逐步推进，
-  模拟其在实际环境中的动态行为。*/
-
   auto save = internal_state_;
 
   odeint::integrate(boost::ref(*this), internal_state_, 0.0, dt, dt);   
-  //调用下面的void Quadrotor::operator()(const Quadrotor::InternalState& x,Quadrotor::InternalState& dxdt, const double /* t */)数值积分操作
-  //所以你要修改的地方其实就是operator函数
 
-  for (int i = 0; i < 22; ++i)     //异常处理
+  for (int i = 0; i < 22; ++i)     
   {
     if (std::isnan(internal_state_[i]))
     {
@@ -110,13 +93,11 @@ void Quadrotor::step(double dt)
   state_.motor_rpm(2) = internal_state_[20];
   state_.motor_rpm(3) = internal_state_[21];
 
-  // Re-orthonormalize R (polar decomposition)
+  // Re-orthonormalize R
   Eigen::LLT<Eigen::Matrix3d> llt(state_.R.transpose() * state_.R);
-  Eigen::Matrix3d             P = llt.matrixL();
-  Eigen::Matrix3d             R = state_.R * P.inverse();
-  state_.R                      = R;
+  Eigen::Matrix3d P = llt.matrixL();
+  state_.R = state_.R * P.inverse();
 
-  // 不要撞到地面上
   if (state_.x(2) < 0.0 && state_.v(2) < 0)   
   {
     state_.x(2) = 0;
@@ -129,7 +110,7 @@ void Quadrotor::operator()(const Quadrotor::InternalState& x,
                       Quadrotor::InternalState& dxdt, const double /* t */)
 {
   State cur_state;
-  for (int i = 0; i < 3; i++)    //状态提取
+  for (int i = 0; i < 3; i++)    
   {
     cur_state.x(i) = x[0 + i];
     cur_state.v(i) = x[3 + i];
@@ -139,72 +120,54 @@ void Quadrotor::operator()(const Quadrotor::InternalState& x,
     cur_state.omega(i) = x[15 + i];
   }
   for (int i = 0; i < 4; i++)
-  {
     cur_state.motor_rpm(i) = x[18 + i];
-  }
 
-
-  // 姿态矩阵处理（重新正交化）
   Eigen::LLT<Eigen::Matrix3d> llt(cur_state.R.transpose() * cur_state.R);
-  Eigen::Matrix3d             P = llt.matrixL();
-  Eigen::Matrix3d             R = cur_state.R * P.inverse();
+  Eigen::Matrix3d P = llt.matrixL();
+  Eigen::Matrix3d R = cur_state.R * P.inverse();
 
-  //中间变量定义和计算,定义了一系列用于后续计算的中间变量。
-  Eigen::Vector3d x_dot, v_dot, omega_dot;  //分别用于存储位置、速度和角速度的导数
-  Eigen::Matrix3d R_dot;                    //用于存储姿态矩阵的导数
-  Eigen::Array4d  motor_rpm_dot;            //用于存储电机转速的导数
-  Eigen::Vector3d vnorm;                    //用于存储速度的单位向量
-  Eigen::Array4d  motor_rpm_sq;             //用于存储电机转速的平方
-  Eigen::Matrix3d omega_vee(Eigen::Matrix3d::Zero());    //角速度的反对称矩阵
+  Eigen::Vector3d x_dot, v_dot, omega_dot;  
+  Eigen::Matrix3d R_dot;                    
+  Eigen::Array4d motor_rpm_dot;            
+  Eigen::Vector3d vnorm;                    
+  Eigen::Array4d motor_rpm_sq;             
+  Eigen::Matrix3d omega_vee(Eigen::Matrix3d::Zero());    
 
-  omega_vee(2, 1) = cur_state.omega(0);   //角速度的反对称矩阵
+  omega_vee(2, 1) = cur_state.omega(0);   
   omega_vee(1, 2) = -cur_state.omega(0);
   omega_vee(0, 2) = cur_state.omega(1);
   omega_vee(2, 0) = -cur_state.omega(1);
   omega_vee(1, 0) = cur_state.omega(2);
   omega_vee(0, 1) = -cur_state.omega(2);
 
-  motor_rpm_sq = cur_state.motor_rpm.array().square();    //于存储电机转速的平方
+  motor_rpm_sq = cur_state.motor_rpm.array().square();    
 
-  //! @todo implement
-  Eigen::Array4d blade_linear_velocity;
-  Eigen::Array4d motor_linear_velocity;
-  Eigen::Array4d AOA;   //攻角的计算
-  blade_linear_velocity = 0.104719755 * cur_state.motor_rpm.array() * prop_radius_;
-  for (int i = 0; i < 4; ++i){
-    AOA[i]   = alpha0 - atan2(motor_linear_velocity[i], blade_linear_velocity[i]) * 180 / 3.14159265;
-  }
+  double thrust = kf_ * motor_rpm_sq.sum();  
 
-
-  // double totalF = kf_ * motor_rpm_sq.sum();
-  double thrust = kf_ * motor_rpm_sq.sum();  //总推力
-
-  Eigen::Vector3d moments;  //力矩
+  Eigen::Vector3d moments;  
   moments(0) = kf_ * (motor_rpm_sq(2) - motor_rpm_sq(3)) * arm_length_;
   moments(1) = kf_ * (motor_rpm_sq(1) - motor_rpm_sq(0)) * arm_length_;
-  moments(2) = km_ * (motor_rpm_sq(0) + motor_rpm_sq(1) - motor_rpm_sq(2) -
-                      motor_rpm_sq(3));
+  moments(2) = km_ * (motor_rpm_sq(0) + motor_rpm_sq(1) - motor_rpm_sq(2) - motor_rpm_sq(3));
 
-  double resistance = 0.1 *                                        // C
-                      3.14159265 * (arm_length_) * (arm_length_) * // S
-                      cur_state.v.norm() * cur_state.v.norm();
-
-
-  vnorm = cur_state.v;
-  if (vnorm.norm() != 0)
-  {
-    vnorm.normalize();
-  }
+  double resistance = 0.1 * 3.14159265 * (arm_length_ * arm_length_) * cur_state.v.norm() * cur_state.v.norm();
 
   x_dot = cur_state.v;
-  //请在这里补充完四旋翼飞机的动力学模型，提示：v_dot应该与重力，总推力，外力和空气阻力相关
-  // v_dot = //?????
 
+  // ================== 动力学补全 ==================
+  Eigen::Vector3d thrust_vec = R * Eigen::Vector3d(0, 0, -thrust);
+  Eigen::Vector3d gravity(0, 0, -g_ * mass_);
+  Eigen::Vector3d air_resistance = -resistance * cur_state.v;
+  Eigen::Vector3d external_force = external_force_;
+  v_dot = (gravity + thrust_vec + external_force + air_resistance) / mass_;
   acc_ = v_dot;
 
   R_dot = R * omega_vee;
-  //请在这里补充完四旋翼飞机的动力学模型，角速度导数的计算涉及到惯性矩阵J_的逆、力矩、科里奥利力（通过角速度与惯性矩阵和角速度的叉积来计算）和外部力矩等因素。
-  // omega_dot = //??????
+
+  Eigen::Vector3d total_torque = moments;
+  Eigen::Vector3d coriolis = cur_state.omega.cross(J_ * cur_state.omega);
+  Eigen::Vector3d external_moment = external_moment_;
+  omega_dot = J_.inverse() * (total_torque - coriolis + external_moment);
+  // ===============================================
 
   motor_rpm_dot = (input_ - cur_state.motor_rpm) / motor_time_constant_;
 
