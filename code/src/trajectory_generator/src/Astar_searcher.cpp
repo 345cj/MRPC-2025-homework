@@ -201,11 +201,18 @@ inline void Astarpath::AstarGetSucc(MappingNodePtr currentPtr,
 
 double Astarpath::getHeu(MappingNodePtr node1, MappingNodePtr node2) {
   
-  // 使用数字距离和一种类型的tie_breaker
-  double heu;
-  double tie_breaker;
+  // STEP 1.1: 完成启发式函数
+  // 使用欧几里得距离作为启发式
+  double dx = node1->coord(0) - node2->coord(0);
+  double dy = node1->coord(1) - node2->coord(1);
+  double dz = node1->coord(2) - node2->coord(2);
   
-  return heu;
+  double heu = sqrt(dx*dx + dy*dy + dz*dz);
+  
+  // 使用tie_breaker避免搜索过多相同f值的节点
+  double tie_breaker = 1.0 + 0.001;  // 1.001倍的启发式值
+  
+  return heu * tie_breaker;
 }
 
 
@@ -222,7 +229,6 @@ bool Astarpath::AstarSearch(Vector3d start_pt, Vector3d end_pt) {
   end_pt = gridIndex2coord(end_idx);
 
   // 初始化 struct MappingNode 的指针，分别代表 start node 和 goal node
-  // 
   MappingNodePtr startPtr = new MappingNode(start_idx, start_pt);
   MappingNodePtr endPtr = new MappingNode(end_idx, end_pt);
 
@@ -234,64 +240,101 @@ bool Astarpath::AstarSearch(Vector3d start_pt, Vector3d end_pt) {
 
   // 将 Start 节点放在 Open Set 中
   startPtr->g_score = 0;
-  /**
-   *
-   * STEP 1.1:  完成 Astarpath::getHeu
-   *
-   * **/
+  // STEP 1.1: 完成 Astarpath::getHeu
   startPtr->f_score = getHeu(startPtr, endPtr);
-
-  
 
   startPtr->id = 1;
   startPtr->coord = start_pt;
-  startPtr -> Father = NULL;
+  startPtr->Father = NULL;
   Openset.insert(make_pair(startPtr->f_score, startPtr));
-
 
   double tentative_g_score;
   vector<MappingNodePtr> neighborPtrSets;
   vector<double> edgeCostSets;
 
-  /**
-   *
-   * STEP 1.2:  完成循环
-   *
-   * **/
-
+  // STEP 1.2: 完成循环
   while (!Openset.empty()) {
-    //1.弹出g+h最小的节点
-    //????
-    //2.判断是否是终点
-    //????
-    //3.拓展当前节点
-    //????
-    for(unsigned int i=0;i<neighborPtrSets.size();i++)
-    {
+    // 1. 弹出g+h最小的节点
+    currentPtr = Openset.begin()->second;
+    Openset.erase(Openset.begin());
+    
+    // 2. 判断是否是终点
+    if (currentPtr->index == goalIdx) {
+      ros::Time time_2 = ros::Time::now();
+      terminatePtr = currentPtr;
       
-      if(neighborPtrSets[i]->id==-1)
-      {
-         continue;
+      // 清理开放列表中的节点
+      for (auto it = Openset.begin(); it != Openset.end(); ++it) {
+        resetGrid(it->second);
       }
-      tentative_g_score=currentPtr->g_score+edgeCostSets[i];
-      neighborPtr=neighborPtrSets[i];
-      if(isOccupied(neighborPtr->index))
-      continue;
-      if(neighborPtr->id==0)
-      {
-        //4.填写信息，完成更新
-        //???
+      Openset.clear();
+      
+      // 释放临时创建的内存
+      delete startPtr;
+      delete endPtr;
+      
+      if ((time_2 - time_1).toSec() > 0.1)
+        ROS_WARN("Time consume in Astar path finding is %f",
+                 (time_2 - time_1).toSec());
+      return true;
+    }
+    
+    // 3. 拓展当前节点
+    currentPtr->id = -1;  // 标记为已访问（放入close list）
+    AstarGetSucc(currentPtr, neighborPtrSets, edgeCostSets);
+    
+    for(unsigned int i = 0; i < neighborPtrSets.size(); i++) {
+      if(neighborPtrSets[i]->id == -1) {
         continue;
       }
-      else if(neighborPtr->id==1)
-      {
-        //???
-      continue;
+      
+      tentative_g_score = currentPtr->g_score + edgeCostSets[i];
+      neighborPtr = neighborPtrSets[i];
+      
+      if(isOccupied(neighborPtr->index))
+        continue;
+        
+      if(neighborPtr->id == 0) {
+        // 4. 填写信息，完成更新
+        neighborPtr->g_score = tentative_g_score;
+        neighborPtr->Father = currentPtr;
+        neighborPtr->f_score = tentative_g_score + getHeu(neighborPtr, endPtr);
+        neighborPtr->id = 1;
+        Openset.insert(make_pair(neighborPtr->f_score, neighborPtr));
+        continue;
+      }
+      else if(neighborPtr->id == 1) {
+        if(neighborPtr->g_score > tentative_g_score) {
+          // 找到更好的路径，更新节点
+          // 先删除旧的节点
+          bool found = false;
+          auto range = Openset.equal_range(neighborPtr->f_score);
+          for (auto it = range.first; it != range.second; ++it) {
+            if (it->second == neighborPtr) {
+              Openset.erase(it);
+              found = true;
+              break;
+            }
+          }
+          
+          if (found) {
+            neighborPtr->g_score = tentative_g_score;
+            neighborPtr->Father = currentPtr;
+            neighborPtr->f_score = tentative_g_score + getHeu(neighborPtr, endPtr);
+            Openset.insert(make_pair(neighborPtr->f_score, neighborPtr));
+          }
+        }
+        continue;
       }
     }
   }
 
   ros::Time time_2 = ros::Time::now();
+  
+  // 释放临时创建的内存
+  delete startPtr;
+  delete endPtr;
+  
   if ((time_2 - time_1).toSec() > 0.1)
     ROS_WARN("Time consume in Astar path finding is %f",
              (time_2 - time_1).toSec());
@@ -302,20 +345,23 @@ bool Astarpath::AstarSearch(Vector3d start_pt, Vector3d end_pt) {
 vector<Vector3d> Astarpath::getPath() {
   vector<Vector3d> path;
   vector<MappingNodePtr> front_path;
-do
-{
-terminatePtr->coord=gridIndex2coord(terminatePtr->index);
-front_path.push_back(terminatePtr);
-terminatePtr=terminatePtr->Father;
-}while(terminatePtr->Father!=NULL);
-  /**
-   *
-   * STEP 1.3:  追溯找到的路径
-   *
-   * **/
-
-  // ???
-
+  
+  if (terminatePtr == NULL) {
+    return path;  // 没有找到路径
+  }
+  
+  do {
+    terminatePtr->coord = gridIndex2coord(terminatePtr->index);
+    front_path.push_back(terminatePtr);
+    terminatePtr = terminatePtr->Father;
+  } while(terminatePtr != NULL);
+  
+  // STEP 1.3: 追溯找到的路径
+  // 将路径反序，得到从起点到终点的顺序
+  for (int i = front_path.size() - 1; i >= 0; i--) {
+    path.push_back(front_path[i]->coord);
+  }
+  
   return path;
 }
 
