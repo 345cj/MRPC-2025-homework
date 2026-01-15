@@ -1,5 +1,6 @@
 import numpy as np
 import os
+
 def calculate_rmse_and_more():
     des_pos_data = []
     pos_data = []
@@ -11,6 +12,11 @@ def calculate_rmse_and_more():
         lines = file.readlines()
         for i, line in enumerate(lines):
             data = line.strip().split()
+            # 新增：检查当前行字段数是否至少为7
+            if len(data) < 7:
+                print(f"Skipping invalid line {i+1}: {data}")
+                continue  # 跳过无效行
+
             des_pos = np.array([float(data[1]), float(data[2]), float(data[3])])
             pos = np.array([float(data[4]), float(data[5]), float(data[6])])
             des_pos_data.append(des_pos)
@@ -18,25 +24,31 @@ def calculate_rmse_and_more():
             time_stamps.append(float(data[0]))
 
             if i > 0:
-                # 计算当前时刻与上一时刻实际运行位置的差值作为轨迹长度增量
-                prev_pos = np.array([float(lines[i - 1].strip().split()[4]),
-                                    float(lines[i - 1].strip().split()[5]),
-                                    float(lines[i - 1].strip().split()[6])])
-                length_increment = np.linalg.norm(pos - prev_pos)
-                length_increments.append(length_increment)
+                # 新增：检查上一行字段数，避免IndexError
+                prev_line_data = lines[i-1].strip().split()
+                if len(prev_line_data) < 7:
+                    length_increments.append(0)  # 上一行无效，增量设为0
+                else:
+                    prev_pos = np.array([float(prev_line_data[4]),
+                                         float(prev_line_data[5]),
+                                         float(prev_line_data[6])])
+                    length_increment = np.linalg.norm(pos - prev_pos)
+                    length_increments.append(length_increment)
 
     des_pos_array = np.array(des_pos_data)
     pos_array = np.array(pos_data)
     time_stamps_array = np.array(time_stamps)
     length_increments_array = np.array(length_increments)
 
-    if des_pos_array.shape!= pos_array.shape:
+    if des_pos_array.shape != pos_array.shape:
         raise ValueError("期望位置数据和实际位置数据的形状不一致。")
     
     with open("/home/stuwork/MRPC-2025-homework/code/src/quadrotor_simulator/so3_control/src/control_timedata.txt", "r") as file:
         lines = file.readlines()
         for i, line in enumerate(lines):
             datatime = line.strip().split()
+            if len(datatime) < 1:  # 新增：跳过空行
+                continue
             time_stamps2.append(float(datatime[0]))
     
     time_stamps2_array = np.array(time_stamps2)
@@ -59,8 +71,9 @@ def calculate_rmse_and_more():
     overall_score = 200. * rmse + 1./5. * total_time + 1./5. * total_length + 40. * additional_score
     
     return rmse, total_time, total_length, additional_score, overall_score
+
 def check_additional_file():
-    file_path = "/home/stuwork/MRPC-2025-homework/code/src/quadrotor_simulator/so3_control/src/issafe.txt"  # 替换为实际的文件路径
+    file_path = "/home/stuwork/MRPC-2025-homework/code/src/quadrotor_simulator/so3_control/src/issafe.txt"
     try:
         with open(file_path, "r") as file:
             content = file.read().strip()
@@ -80,6 +93,8 @@ if __name__ == "__main__":
         print(f"综合评价得分为(综合分数越低越好): {overall_score}")
         
         result_file_path = "/home/stuwork/MRPC-2025-homework/solutions/result.txt"
+        import os
+        os.makedirs(os.path.dirname(result_file_path), exist_ok=True)
         with open(result_file_path, "w") as f:
             f.write(f"{rmse} {total_time} {total_length} {additional_score} {overall_score}")
     except ValueError as e:
